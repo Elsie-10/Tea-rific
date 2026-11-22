@@ -1,8 +1,20 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase";
 import { formatPhoneNumber, initiateStkPush, validateMpesaConfig } from "@/lib/mpesa";
+import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
+import { sanitizePhone } from "@/lib/sanitize";
 
 export async function POST(request) {
+  // Rate limit: Max 5 STK push requests per minute per IP to prevent STK push flooding / DoS
+  const clientIp = getClientIp(request);
+  const rateCheck = checkRateLimit(`stkpush:${clientIp}`, 5, 60 * 1000);
+  if (!rateCheck.success) {
+    return NextResponse.json(
+      { success: false, error: "Too many payment requests. Please wait a moment before trying again." },
+      { status: 429 }
+    );
+  }
+
   let orderIdForFailureUpdate = null;
   try {
     const { phone, amount, orderId } = await request.json();
@@ -10,6 +22,13 @@ export async function POST(request) {
     if (!phone || !amount || !orderId) {
       return NextResponse.json({ success: false, error: "Missing required fields" }, { status: 400 });
     }
+
+    // Validate UUID format for orderId to prevent injection or invalid lookups
+    const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(orderId));
+    if (!isUUID) {
+      return NextResponse.json({ success: false, error: "Invalid order ID" }, { status: 400 });
+    }
+
     const numericAmount = Number(amount);
     if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
       return NextResponse.json({ success: false, error: "Invalid amount" }, { status: 400 });
@@ -22,12 +41,17 @@ export async function POST(request) {
       );
     }
 
-    const { data: order, error } = await supabaseAdmin.from("orders").select("id").eq("id", orderId).maybeSingle();
+    const { data: order, error } = await supabaseAdmin.from("orders").select("id, total, payment_status").eq("id", orderId).maybeSingle();
     if (error || !order) {
       return NextResponse.json({ success: false, error: "Order not found" }, { status: 404 });
     }
 
-    const normalizedPhone = formatPhoneNumber(phone);
+    if (order.payment_status === "Paid") {
+      return NextResponse.json({ success: false, error: "This order has already been paid." }, { status: 400 });
+    }
+
+    const cleanedPhone = sanitizePhone(phone);
+    const normalizedPhone = formatPhoneNumber(cleanedPhone);
     const stkResponse = await initiateStkPush({ phone: normalizedPhone, amount: numericAmount, orderId });
 
     await supabaseAdmin

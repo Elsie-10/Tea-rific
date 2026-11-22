@@ -4,30 +4,85 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
+import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
+import { sanitizeText, sanitizePhone } from "@/lib/sanitize";
 
 export async function POST(request) {
   try {
+    // Rate limit: Max 10 order creations per 5 minutes per IP
+    const clientIp = getClientIp(request);
+    const rateCheck = checkRateLimit(`order_create:${clientIp}`, 10, 5 * 60 * 1000);
+    if (!rateCheck.success) {
+      return NextResponse.json(
+        { success: false, error: "Too many orders placed recently. Please wait a few minutes." },
+        { status: 429 }
+      );
+    }
+
     const body = await request.json();
     const { customerName, phone, location, items, total, userId } = body;
 
-    if (!customerName?.trim())
+    const cleanName = sanitizeText(customerName, 100);
+    const cleanPhone = sanitizePhone(phone);
+    const cleanLocation = sanitizeText(location, 200);
+
+    if (!cleanName)
       return NextResponse.json({ success: false, error: "Customer name is required." }, { status: 400 });
-    if (!phone?.trim())
-      return NextResponse.json({ success: false, error: "Phone number is required." }, { status: 400 });
-    if (!location?.trim())
+    if (!cleanPhone || cleanPhone.length < 9)
+      return NextResponse.json({ success: false, error: "A valid phone number is required." }, { status: 400 });
+    if (!cleanLocation)
       return NextResponse.json({ success: false, error: "Delivery location is required." }, { status: 400 });
     if (!items || !Array.isArray(items) || items.length === 0)
       return NextResponse.json({ success: false, error: "Order must have at least one item." }, { status: 400 });
-    if (!total || Number(total) <= 0)
-      return NextResponse.json({ success: false, error: "Order total is invalid." }, { status: 400 });
+
+    // ── Security Check: Server-side recalculation & Price Integrity ──────────
+    let serverCalculatedTotal = 0;
+    const validatedItems = [];
+
+    for (const item of items) {
+      const qty = parseInt(item.quantity, 10);
+      const price = Number(item.price);
+
+      if (!Number.isInteger(qty) || qty < 1 || qty > 100) {
+        return NextResponse.json({ success: false, error: `Invalid quantity for item "${item.name}".` }, { status: 400 });
+      }
+      if (!Number.isFinite(price) || price < 0) {
+        return NextResponse.json({ success: false, error: `Invalid price for item "${item.name}".` }, { status: 400 });
+      }
+
+      serverCalculatedTotal += price * qty;
+
+      const rawId = item.productId || item.id || item._id || null;
+      const isUUID = rawId &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(rawId));
+
+      validatedItems.push({
+        product_id: isUUID ? rawId : null,
+        name: sanitizeText(item.name, 150),
+        price,
+        quantity: qty,
+        image: typeof item.image === "string" ? item.image.slice(0, 300) : null,
+        custom_note: sanitizeText(item.customNote || "", 500) || null,
+      });
+    }
+
+    // Verify client total matches server calculation (prevent price tampering)
+    const clientTotal = Number(total);
+    if (!Number.isFinite(clientTotal) || Math.abs(serverCalculatedTotal - clientTotal) > 0.01) {
+      console.warn("⚠️ Price mismatch detected:", { clientTotal, serverCalculatedTotal });
+      return NextResponse.json(
+        { success: false, error: "Order total discrepancy detected. Please refresh your cart and try again." },
+        { status: 400 }
+      );
+    }
 
     const { data: order, error: orderErr } = await supabaseAdmin
       .from("orders")
       .insert({
-        customer_name:  customerName.trim(),
-        phone:          phone.trim(),
-        location:       location.trim(),
-        total:          Number(total),
+        customer_name:  cleanName,
+        phone:          cleanPhone,
+        location:       cleanLocation,
+        total:          serverCalculatedTotal,
         user_id:        userId || null,
         payment_status: "Pending",
         order_status:   "Pending",
@@ -40,20 +95,10 @@ export async function POST(request) {
       return NextResponse.json({ success: false, error: orderErr.message }, { status: 500 });
     }
 
-    const orderItems = items.map((i) => {
-      const rawId = i.productId || i.id || i._id || null;
-      const isUUID = rawId &&
-        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawId);
-      return {
-        order_id:    order.id,
-        product_id:  isUUID ? rawId : null,
-        name:        String(i.name),
-        price:       Number(i.price),
-        quantity:    Number(i.quantity),
-        image:       i.image      || null,
-        custom_note: i.customNote || null,
-      };
-    });
+    const orderItems = validatedItems.map((i) => ({
+      ...i,
+      order_id: order.id,
+    }));
 
     const { error: itemsErr } = await supabaseAdmin
       .from("order_items")
@@ -61,9 +106,11 @@ export async function POST(request) {
 
     if (itemsErr) {
       console.error("Order items error:", itemsErr.message);
+      // Clean up orphaned order on failure
+      await supabaseAdmin.from("orders").delete().eq("id", order.id);
       return NextResponse.json({
         success: false,
-        error: `Order created but items failed: ${itemsErr.message}`,
+        error: "Failed to save order items. Please try again.",
       }, { status: 500 });
     }
 

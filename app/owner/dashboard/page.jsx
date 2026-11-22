@@ -1,12 +1,14 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { useSession, signOut } from "next-auth/react";
 import { useRouter } from "next/navigation";
+import { supabase } from "@/lib/supabase";
 import {
   ShoppingBag, Clock, ChefHat, CheckCircle,
   TrendingUp, LogOut, RefreshCw, X,
   Phone, MapPin, User, Calendar, CreditCard,
+  Volume2, VolumeX, Bell,
 } from "lucide-react";
 
 const STATUS_OPTIONS = ["Pending", "Preparing", "Ready", "Completed", "Cancelled"];
@@ -191,17 +193,54 @@ function OrderModal({ order, onClose, onStatusUpdate }) {
   );
 }
 
+// ── Bakery Audio Chime Generator (Web Audio API) ─────────────
+function playBakeryChime() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+
+    // First bell tone (E5: 659.25Hz)
+    const osc1 = ctx.createOscillator();
+    const gain1 = ctx.createGain();
+    osc1.type = "sine";
+    osc1.frequency.setValueAtTime(659.25, ctx.currentTime);
+    gain1.gain.setValueAtTime(0.3, ctx.currentTime);
+    gain1.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.6);
+    osc1.connect(gain1);
+    gain1.connect(ctx.destination);
+    osc1.start(ctx.currentTime);
+    osc1.stop(ctx.currentTime + 0.6);
+
+    // Second bell tone (A5: 880Hz)
+    const osc2 = ctx.createOscillator();
+    const gain2 = ctx.createGain();
+    osc2.type = "sine";
+    osc2.frequency.setValueAtTime(880, ctx.currentTime + 0.15);
+    gain2.gain.setValueAtTime(0.4, ctx.currentTime + 0.15);
+    gain2.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 1.0);
+    osc2.connect(gain2);
+    gain2.connect(ctx.destination);
+    osc2.start(ctx.currentTime + 0.15);
+    osc2.stop(ctx.currentTime + 1.0);
+  } catch (err) {
+    console.warn("Audio chime error:", err);
+  }
+}
+
 // ── Main Dashboard ────────────────────────────────────────────
 export default function OwnerDashboard() {
   const { data: session, status } = useSession();
   const router = useRouter();
 
-  const [stats,     setStats]     = useState(null);
-  const [orders,    setOrders]    = useState([]);
-  const [filter,    setFilter]    = useState("All");
-  const [loading,   setLoading]   = useState(true);
-  const [selected,  setSelected]  = useState(null);
-  const [debugMsg,  setDebugMsg]  = useState("");
+  const [stats,          setStats]          = useState(null);
+  const [orders,         setOrders]         = useState([]);
+  const [filter,         setFilter]         = useState("All");
+  const [loading,        setLoading]        = useState(true);
+  const [selected,       setSelected]       = useState(null);
+  const [debugMsg,       setDebugMsg]       = useState("");
+  const [soundEnabled,   setSoundEnabled]   = useState(true);
+  const [newOrderAlert,  setNewOrderAlert]  = useState(null);
 
   useEffect(() => {
     if (status === "unauthenticated") router.push("/auth/login");
@@ -241,6 +280,36 @@ export default function OwnerDashboard() {
   useEffect(() => {
     if (session?.user?.role === "owner") fetchData();
   }, [filter, session, fetchData]);
+
+  // ── Realtime Subscriptions for Instant Kitchen Notifications ──
+  useEffect(() => {
+    if (session?.user?.role !== "owner") return;
+
+    const channel = supabase
+      .channel("owner-live-orders")
+      .on(
+        "postgres_changes",
+        { event: "INSERT", schema: "public", table: "orders" },
+        (payload) => {
+          if (soundEnabled) playBakeryChime();
+          setNewOrderAlert(`🔔 New Order from ${payload.new?.customer_name || "a customer"} (Ksh ${Number(payload.new?.total || 0).toLocaleString()})`);
+          setTimeout(() => setNewOrderAlert(null), 10000);
+          fetchData();
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "orders" },
+        () => {
+          fetchData();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [session, soundEnabled, fetchData]);
 
   const updateOrderStatus = async (orderId, orderStatus) => {
     try {
@@ -295,6 +364,18 @@ export default function OwnerDashboard() {
           <p className="text-[#F2E0D0] text-xs">Owner Dashboard</p>
         </div>
         <div className="flex items-center gap-4">
+          <button
+            onClick={() => setSoundEnabled((v) => !v)}
+            className="flex items-center gap-1.5 text-xs bg-white/10 hover:bg-white/20 text-[#F2E0D0] px-3 py-1.5 rounded-lg transition"
+            title={soundEnabled ? "Sound alerts enabled" : "Sound alerts muted"}
+          >
+            {soundEnabled ? <Volume2 className="w-4 h-4 text-[#D4A843]" /> : <VolumeX className="w-4 h-4 text-gray-400" />}
+            <span className="hidden md:inline">{soundEnabled ? "Chime On" : "Chime Muted"}</span>
+          </button>
+          <span className="flex items-center gap-1.5 text-xs text-[#D4A843] bg-black/20 px-2.5 py-1 rounded-full">
+            <span className="w-2 h-2 rounded-full bg-green-400 animate-pulse" />
+            Live Sync
+          </span>
           <span className="text-sm text-[#F2E0D0] hidden sm:block">{session.user.email}</span>
           <button
             onClick={() => signOut({ callbackUrl: "/" })}
@@ -304,6 +385,19 @@ export default function OwnerDashboard() {
           </button>
         </div>
       </header>
+
+      {/* New Order Live Banner */}
+      {newOrderAlert && (
+        <div className="bg-[#4A7C59] text-white px-6 py-3 text-sm font-semibold flex items-center justify-between shadow-md">
+          <div className="flex items-center gap-2">
+            <Bell className="w-4 h-4 animate-bounce" />
+            <span>{newOrderAlert}</span>
+          </div>
+          <button onClick={() => setNewOrderAlert(null)} className="text-white/80 hover:text-white p-1">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       <main className="max-w-7xl mx-auto px-4 py-8">
 
@@ -331,7 +425,7 @@ export default function OwnerDashboard() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
           <h2 className="font-serif text-2xl font-bold text-[#2C2C2C]">Orders</h2>
           <div className="flex items-center gap-2 flex-wrap">
-            {["All", "Pending", "Preparing", "Ready", "Completed"].map((s) => (
+            {["All", "Pending", "Preparing", "Ready", "Completed", "Cancelled"].map((s) => (
               <button
                 key={s}
                 onClick={() => setFilter(s)}

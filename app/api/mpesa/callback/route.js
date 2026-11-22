@@ -3,6 +3,16 @@ import { supabaseAdmin } from "@/lib/supabase";
 
 export async function POST(request) {
   try {
+    // ── Security Check: Verify Webhook Secret ────────────────────────────────
+    const { searchParams } = new URL(request.url);
+    const providedSecret = searchParams.get("secret");
+    const expectedSecret = process.env.MPESA_WEBHOOK_SECRET;
+
+    if (expectedSecret && providedSecret !== expectedSecret) {
+      console.warn("⚠️  Unauthorized M-Pesa callback attempt detected (secret mismatch)");
+      return NextResponse.json({ ResultCode: 1, ResultDesc: "Unauthorized" }, { status: 401 });
+    }
+
     const body = await request.json();
     const callback = body?.Body?.stkCallback;
     if (!callback) return NextResponse.json({ ResultCode: 0, ResultDesc: "Accepted" });
@@ -11,11 +21,19 @@ export async function POST(request) {
 
     const { data: order } = await supabaseAdmin
       .from("orders")
-      .select("id")
+      .select("id, payment_status")
       .eq("checkout_request_id", CheckoutRequestID)
       .maybeSingle();
 
-    if (!order) return NextResponse.json({ ResultCode: 0, ResultDesc: "Accepted" });
+    if (!order) {
+      console.warn("M-Pesa callback: No matching order found for CheckoutRequestID", CheckoutRequestID);
+      return NextResponse.json({ ResultCode: 0, ResultDesc: "Accepted" });
+    }
+
+    // ── Replay attack prevention: Don't re-process already Paid orders ────────
+    if (order.payment_status === "Paid") {
+      return NextResponse.json({ ResultCode: 0, ResultDesc: "Already processed" });
+    }
 
     if (Number(ResultCode) === 0) {
       const meta = {};
@@ -27,7 +45,7 @@ export async function POST(request) {
         mpesa_transaction_id: String(CheckoutRequestID || MerchantRequestID || meta.TransactionDate || ""),
       }).eq("id", order.id);
     } else {
-      console.warn("M-Pesa callback failed:", { CheckoutRequestID, ResultCode, ResultDesc });
+      console.warn("M-Pesa callback payment failed or cancelled:", { CheckoutRequestID, ResultCode, ResultDesc });
       await supabaseAdmin
         .from("orders")
         .update({

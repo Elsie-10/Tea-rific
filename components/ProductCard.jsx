@@ -48,11 +48,13 @@ export default function ProductCard({ product, onConfigure }) {
     : product.image;
 
   // Yoghuts are simple add-to-cart, everything else opens configurator
+  const isAvailable   = product.available !== false;
   const isYoghut      = product.category === "Yoghurts";
-  const isConfigurable = !isYoghut && !!onConfigure;
+  const isConfigurable = isAvailable && !isYoghut && !!onConfigure;
 
   const handleAdd = (e) => {
     e.stopPropagation();
+    if (!isAvailable) return;
     if (!session) { router.push("/auth/login"); return; }
     addItem({
       ...product,
@@ -86,10 +88,16 @@ export default function ProductCard({ product, onConfigure }) {
           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
           onError={() => setImgErr(true)}
         />
-        {product.featured && (
+        {product.featured && isAvailable && (
           <span className="absolute top-3 left-3 bg-[#D4A843] text-white text-[10px]
                            font-bold uppercase tracking-widest px-2.5 py-1 rounded-full shadow-sm">
             Popular
+          </span>
+        )}
+        {!isAvailable && (
+          <span className="absolute top-3 left-3 bg-red-600/90 text-white text-[10px]
+                           font-bold uppercase tracking-widest px-2.5 py-1 rounded-full shadow-sm">
+            Sold Out
           </span>
         )}
         <span className="absolute top-3 right-3 bg-white/80 backdrop-blur-sm text-base
@@ -129,7 +137,11 @@ export default function ProductCard({ product, onConfigure }) {
             Ksh {Number(product.price).toLocaleString()}
           </span>
 
-          {isYoghut ? (
+          {!isAvailable ? (
+            <span className="text-xs font-semibold text-gray-400 bg-gray-100 px-3 py-1.5 rounded-lg">
+              Sold Out
+            </span>
+          ) : isYoghut ? (
             // Yoghut — simple add to cart
             <button
               type="button"

@@ -4,6 +4,8 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
+import { checkRateLimit } from "@/lib/rateLimit";
+import { sanitizeText } from "@/lib/sanitize";
 
 // GET /api/comments — public
 export async function GET() {
@@ -46,18 +48,21 @@ export async function POST(request) {
       );
     }
 
-    const body = await request.json();
-    const trimmed = (body?.body || "").trim();
-
-    if (!trimmed || trimmed.length < 3) {
+    // Rate limit: Max 5 comments per 5 minutes per user
+    const rateCheck = checkRateLimit(`comment:${session.user.id}`, 5, 5 * 60 * 1000);
+    if (!rateCheck.success) {
       return NextResponse.json(
-        { success: false, error: "Comment is too short — please write at least 3 characters." },
-        { status: 400 }
+        { success: false, error: "You are posting too frequently. Please wait a few minutes." },
+        { status: 429 }
       );
     }
-    if (trimmed.length > 500) {
+
+    const body = await request.json();
+    const cleanBody = sanitizeText(body?.body || "", 500);
+
+    if (!cleanBody || cleanBody.length < 3) {
       return NextResponse.json(
-        { success: false, error: "Comment must be 500 characters or fewer." },
+        { success: false, error: "Comment is too short — please write at least 3 characters." },
         { status: 400 }
       );
     }
@@ -66,8 +71,8 @@ export async function POST(request) {
       .from("comments")
       .insert({
         user_id:   session.user.id   || null,
-        user_name: session.user.name || "Customer",
-        body:      trimmed,
+        user_name: sanitizeText(session.user.name, 100) || "Customer",
+        body:      cleanBody,
       })
       .select("id, user_name, body, created_at")
       .single();

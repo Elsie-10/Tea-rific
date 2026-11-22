@@ -18,6 +18,7 @@ export default function CheckoutPage() {
     phone:        session?.user?.phone || "",
     location:     "",
   });
+  const [paymentPlan, setPaymentPlan] = useState("deposit"); // "deposit" | "full"
   const [errors,    setErrors]    = useState({});
   const [step,      setStep]      = useState("form"); // form | success
   const [orderId,   setOrderId]   = useState(null);
@@ -27,6 +28,9 @@ export default function CheckoutPage() {
     status: "idle", // idle | sent | failed
     message: "",
   });
+
+  const depositAmount = Math.ceil(totalAmount * 0.5);
+  const chargeAmount  = paymentPlan === "deposit" ? depositAmount : totalAmount;
 
   // Empty cart guard
   if (cart.length === 0 && step !== "success") {
@@ -69,6 +73,7 @@ export default function CheckoutPage() {
           location:     form.location.trim(),
           userId:       session?.user?.id || null,
           total:        totalAmount,
+          paymentPlan,
           items: cart.map((i) => ({
             productId:  i.id || i._id || null,
             name:       i.name,
@@ -100,7 +105,7 @@ export default function CheckoutPage() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             phone: form.phone.trim(),
-            amount: totalAmount,
+            amount: chargeAmount,
             orderId: createdOrderId,
           }),
         });
@@ -242,6 +247,46 @@ export default function CheckoutPage() {
               )}
             </div>
 
+            {/* Payment plan selection */}
+            <div className="border border-[#F2E0D0] rounded-xl p-4 bg-[#FDF8F0] space-y-2">
+              <label className="block text-xs font-bold text-[#6B3F1F] uppercase tracking-wider">
+                Payment Option
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPaymentPlan("deposit")}
+                  className={`p-3 rounded-xl border text-left transition ${
+                    paymentPlan === "deposit"
+                      ? "border-[#6B3F1F] bg-white shadow-sm ring-2 ring-[#6B3F1F]/20"
+                      : "border-gray-200 bg-white/60 hover:bg-white"
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-xs text-[#2C2C2C]">50% Deposit</span>
+                    <span className="text-xs font-bold text-[#6B3F1F]">Ksh {depositAmount.toLocaleString()}</span>
+                  </div>
+                  <p className="text-[11px] text-gray-500 mt-1">Minimum to confirm bake. Balance on delivery.</p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setPaymentPlan("full")}
+                  className={`p-3 rounded-xl border text-left transition ${
+                    paymentPlan === "full"
+                      ? "border-[#6B3F1F] bg-white shadow-sm ring-2 ring-[#6B3F1F]/20"
+                      : "border-gray-200 bg-white/60 hover:bg-white"
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-xs text-[#2C2C2C]">Full Payment</span>
+                    <span className="text-xs font-bold text-[#6B3F1F]">Ksh {totalAmount.toLocaleString()}</span>
+                  </div>
+                  <p className="text-[11px] text-gray-500 mt-1">Pay complete total in one prompt.</p>
+                </button>
+              </div>
+            </div>
+
             <button
               onClick={handleSubmit}
               disabled={loading}
@@ -249,7 +294,7 @@ export default function CheckoutPage() {
             >
               {loading
                 ? <><Loader className="w-4 h-4 animate-spin" /> Placing order…</>
-                : "Place Order"
+                : `Place Order · Pay Ksh ${chargeAmount.toLocaleString()} via M-Pesa`
               }
             </button>
 
@@ -285,6 +330,18 @@ export default function CheckoutPage() {
               <span>Total</span>
               <span className="text-[#6B3F1F]">Ksh {totalAmount.toLocaleString()}</span>
             </div>
+            {paymentPlan === "deposit" && (
+              <div className="flex justify-between text-xs text-[#4A7C59] font-semibold pt-1">
+                <span>Paying Now (50% Deposit)</span>
+                <span>Ksh {depositAmount.toLocaleString()}</span>
+              </div>
+            )}
+            {paymentPlan === "deposit" && (
+              <div className="flex justify-between text-[11px] text-gray-500 pt-0.5">
+                <span>Balance on Delivery</span>
+                <span>Ksh {(totalAmount - depositAmount).toLocaleString()}</span>
+              </div>
+            )}
             <p className="text-xs text-gray-400 mt-2">
               Filling charges & delivery confirmed separately by baker.
             </p>

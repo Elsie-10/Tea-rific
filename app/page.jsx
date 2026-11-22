@@ -146,8 +146,65 @@ export default function HomePage() {
   const [configuringProduct, setConfiguringProduct] = useState(null);
 
   useEffect(() => {
-    setProducts(FALLBACK_PRODUCTS);
-    setLoading(false);
+    async function loadDynamicCatalog() {
+      try {
+        const res = await fetch("/api/products");
+        if (res.ok) {
+          const data = await res.json();
+          if (data.success && Array.isArray(data.data) && data.data.length > 0) {
+            const dbProducts = data.data;
+
+            // Merge Supabase database prices and availability with customizer metadata
+            const merged = FALLBACK_PRODUCTS.map((fallback) => {
+              const matched = dbProducts.find((p) =>
+                p.name.toLowerCase().trim() === fallback.name.toLowerCase().trim()
+              );
+              if (matched) {
+                return {
+                  ...fallback,
+                  _id: matched.id,
+                  id: matched.id,
+                  price: Number(matched.price),
+                  available: matched.available ?? true,
+                  featured: matched.featured ?? fallback.featured,
+                };
+              }
+              return fallback;
+            });
+
+            // Append any new products added to the database by the owner
+            const existingNames = new Set(merged.map((m) => m.name.toLowerCase().trim()));
+            for (const p of dbProducts) {
+              if (!existingNames.has(p.name.toLowerCase().trim())) {
+                const category = p.category.endsWith("s") ? p.category : `${p.category}s`;
+                merged.push({
+                  _id: p.id,
+                  id: p.id,
+                  name: p.name,
+                  price: Number(p.price),
+                  description: p.description,
+                  image: p.image || "/images/placeholder.jpg",
+                  category,
+                  featured: Boolean(p.featured),
+                  available: p.available ?? true,
+                  options: p.options || [],
+                });
+              }
+            }
+
+            setProducts(merged);
+            return;
+          }
+        }
+      } catch (err) {
+        console.warn("Using fallback catalog due to fetch error:", err);
+      } finally {
+        setLoading(false);
+      }
+      setProducts(FALLBACK_PRODUCTS);
+    }
+
+    loadDynamicCatalog();
   }, []);
 
   const visible =

@@ -1,0 +1,32 @@
+# Version control and development files
+.git
+.gitignore
+.github
+*.md
+README.md
+
+# Sensitive environment files - NEVER copy into image
+.env
+.env*.local
+.env.production
+.env.development
+.env.test
+
+# Dependencies and build caches
+node_modules
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+.next
+out
+
+# Test and script folders
+tests
+scripts
+data/users.json
+null
+
+# OS generated files
+.DS_Store
+Thumbs.db
