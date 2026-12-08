@@ -87,14 +87,17 @@ cp .env.example .env.local
 2. Copy your project URL and anon/service role keys
 3. Add them to `.env.local` as `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY`
 
-### 4. Set up M-Pesa Daraja
+### 4. Set up password reset email
+Configure Resend with `RESEND_API_KEY` and a verified sender in `RESEND_FROM_EMAIL`. The password reset flow uses `NEXTAUTH_URL` to construct reset links. Apply `supabase/schema.sql` to create the password reset token table.
+
+### 5. Set up M-Pesa Daraja
 1. Register at [developer.safaricom.co.ke](https://developer.safaricom.co.ke)
 2. Create an app to get `Consumer Key` and `Consumer Secret`
 3. Use the sandbox shortcode `174379` and test passkey for development
 4. Set `MPESA_ENV=sandbox` in `.env.local`
 5. For local callback testing with ngrok, set `MPESA_CALLBACK_BASE_URL=https://<your-ngrok-domain>`
 
-### 5. Seed your Supabase data
+### 6. Seed your Supabase data
 Before seeding, set `OWNER_EMAIL` and `OWNER_PASSWORD` in `.env.local`.
 Use the email address for the initial owner account and a long, unique
 password that is not used anywhere else. These values are required when
@@ -112,7 +115,7 @@ process, and remove or replace `OWNER_PASSWORD` from local and deployment
 environment stores. Re-running the seed does not change an existing
 owner password. Never commit `.env.local` or share the seed credential.
 
-### 6. Run the development server
+### 7. Run the development server
 ```bash
 npm run dev
 ```

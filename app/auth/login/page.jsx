@@ -60,7 +60,12 @@ export default function LoginPage() {
           </div>
 
           <div>
-            <label className="block text-sm font-semibold text-[#2C2C2C] mb-2">Password</label>
+            <div className="mb-2 flex items-center justify-between">
+              <label className="block text-sm font-semibold text-[#2C2C2C]">Password</label>
+              <Link href="/auth/forgot-password" className="text-sm font-semibold text-[#6B3F1F] underline">
+                Forgot password?
+              </Link>
+            </div>
             <input
               type="password"
               value={form.password}
