@@ -175,21 +175,23 @@ export default function HomePage() {
             // Append any new products added to the database by the owner
             const existingNames = new Set(merged.map((m) => m.name.toLowerCase().trim()));
             for (const p of dbProducts) {
-              if (!existingNames.has(p.name.toLowerCase().trim())) {
-                const category = p.category.endsWith("s") ? p.category : `${p.category}s`;
-                merged.push({
-                  _id: p.id,
-                  id: p.id,
-                  name: p.name,
-                  price: Number(p.price),
-                  description: p.description,
-                  image: p.image || "/images/placeholder.jpg",
-                  category,
-                  featured: Boolean(p.featured),
-                  available: p.available ?? true,
-                  options: p.options || [],
-                });
-              }
+              const normalizedName = p.name.toLowerCase().trim();
+              if (existingNames.has(normalizedName)) continue;
+
+              const category = p.category.endsWith("s") ? p.category : `${p.category}s`;
+              merged.push({
+                _id: p.id,
+                id: p.id,
+                name: p.name,
+                price: Number(p.price),
+                description: p.description,
+                image: p.image || "/images/placeholder.jpg",
+                category,
+                featured: Boolean(p.featured),
+                available: p.available ?? true,
+                options: p.options || [],
+              });
+              existingNames.add(normalizedName);
             }
 
             setProducts(merged);
